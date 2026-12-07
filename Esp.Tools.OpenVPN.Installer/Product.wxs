@@ -1,5 +1,5 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="OpenVPN UI" Language="1033" Version="1.0.13.0" Manufacturer="ESP Technologies Ltd" UpgradeCode="DB96C5A7-589F-45D2-8E84-322474207358" ProductCode="8EDA72AA-85B8-474A-B274-B688510B9D9C"><Media Id="1" Cabinet="OpenVPNUIInstaller.cab" EmbedCab="yes" />
+  <Package Name="OpenVPN UI" Language="1033" Version="1.0.14.0" Manufacturer="ESP Technologies Ltd" UpgradeCode="DB96C5A7-589F-45D2-8E84-322474207358" ProductCode="8EDA72AA-85B8-474A-B274-B688510B9D9C"><Media Id="1" Cabinet="OpenVPNUIInstaller.cab" EmbedCab="yes" />
     <Upgrade Id="DB96C5A7-589F-45D2-8E84-322474207359">
       <UpgradeVersion OnlyDetect="no" Property="PREVIOUSFOUND" Maximum="1.0.12.0" IncludeMaximum="yes" RemoveFeatures="all" />
     </Upgrade>
@@ -22,11 +22,7 @@
     <Feature Id="ProductFeature" Title="OpenVPN UI" Level="1">
       <ComponentRef Id="Main" />
       <ComponentRef Id="Service" />
-      <?if $(var.Platform) = x64 ?>      
       <MergeRef Id="OVPNdco" />
-      <?else?>
-      <ComponentRef Id="OpenVPNTapX86" />
-      <?endif?>
       
 
       <ComponentRef Id="OpenVPNbin" />
@@ -39,11 +35,7 @@
     <StandardDirectory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLLOCATION" Name="OpenVPN UI">
           <?include OpenVPNUI.wxi ?>
-          <?if $(var.Platform) = x64 ?>
           <?include OpenVPNx64.wxi ?>
-          <?else?>
-          <?include OpenVPNx86.wxi ?>
-          <?endif?>
           <?include ServiceInstall.wxi ?>
 
         </Directory>

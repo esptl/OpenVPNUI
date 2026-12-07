@@ -4,9 +4,6 @@
     <OutputName>OpenVPN_UI-Setup</OutputName>
     <Name>Esp.Tools.OpenVPN.Installer</Name>
   </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
-    <DefineConstants>Debug</DefineConstants>
-  </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
     <DefineConstants>Debug</DefineConstants>
     <OutputPath>bin\$(Platform)\$(Configuration)\</OutputPath>
@@ -29,29 +26,13 @@
     <Content Include="License.rtf" />
     <Content Include="OpenVPNUI.wxi" />
     <Content Include="OpenVPNx64.wxi" />
-    <Content Include="OpenVPNx86.wxi" />
-    <Content Include="OpenVPN\bin\libcrypto-1_1.dll" />
-    <Content Include="OpenVPN\bin\liblzo2-2.dll" />
-    <Content Include="OpenVPN\bin\libpkcs11-helper-1.dll" />
-    <Content Include="OpenVPN\bin\libssl-1_1.dll" />
-    <Content Include="OpenVPN\bin\openssl.exe" />
-    <Content Include="OpenVPN\bin\openvpn.exe" />
-    <Content Include="OpenVPN\bin\tapinstall.exe" />
-    <Content Include="OpenVPN\bin\x64\libcrypto-1_1-x64.dll" />
-    <Content Include="OpenVPN\bin\x64\liblzo2-2.dll" />
+    <Content Include="OpenVPN\bin\x64\libcrypto-3-x64.dll" />
     <Content Include="OpenVPN\bin\x64\libpkcs11-helper-1.dll" />
-    <Content Include="OpenVPN\bin\x64\libssl-1_1-x64.dll" />
+    <Content Include="OpenVPN\bin\x64\libssl-3-x64.dll" />
     <Content Include="OpenVPN\bin\x64\openssl.exe" />
     <Content Include="OpenVPN\bin\x64\openvpn.exe" />
-    <Content Include="OpenVPN\bin\x64\tapinstall.exe" />
+    <Content Include="OpenVPN\bin\x64\vcruntime140.dll" />
     <Content Include="OpenVPN\ovpn-dco-amd64.msm" />
-    <Content Include="OpenVPN\ovpn-dco-x86.msm" />
-    <Content Include="OpenVPN\tap-x64\OemVista.inf" />
-    <Content Include="OpenVPN\tap-x64\tap0901.cat" />
-    <Content Include="OpenVPN\tap-x64\tap0901.sys" />
-    <Content Include="OpenVPN\tap-x86\OemVista.inf" />
-    <Content Include="OpenVPN\tap-x86\tap0901.cat" />
-    <Content Include="OpenVPN\tap-x86\tap0901.sys" />
     <Content Include="Properties.wxi" />
     <Content Include="ServiceInstall.wxi" />
   </ItemGroup>
@@ -59,8 +40,6 @@
     <Folder Include="OpenVPN" />
     <Folder Include="OpenVPN\bin" />
     <Folder Include="OpenVPN\bin\x64\" />
-    <Folder Include="OpenVPN\tap-x64" />
-    <Folder Include="OpenVPN\tap-x86" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.1" />
