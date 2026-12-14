@@ -31,6 +31,7 @@
     </RegistryKey>
     <RegistryKey Root="HKLM" Key="SOFTWARE\OpenVPN UI">
       <RegistryValue Type="string" Name="InstalledLocation" Value="[INSTALLLOCATION]" />
+      <RegistryValue Type="string" Name="Version" Value="[ProductVersion]" />
     </RegistryKey>
 
     <File Id="Esp.Tools.OpenVPN.Certificates.dll" Name="Esp.Tools.OpenVPN.Certificates.dll" Source="..\Esp.Tools.OpenVPN.Certificates\bin\$(var.OutputPrefix)Release\Esp.Tools.OpenVPN.Certificates.dll" />

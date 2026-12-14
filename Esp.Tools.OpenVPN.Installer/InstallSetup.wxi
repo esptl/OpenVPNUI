@@ -1,8 +1,5 @@
 ﻿<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <AdminExecuteSequence />
-  <InstallExecuteSequence>
-    <RemoveExistingProducts Before="InstallInitialize" />
-  </InstallExecuteSequence>
 
 
   <?define OutputPrefix = "x64\" ?>

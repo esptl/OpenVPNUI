@@ -22,6 +22,7 @@
     </Dialog>
     <Dialog Id="ExitDialog" Width="370" Height="270" Title="[ProductName] [Setup]" NoMinimize="yes">
       <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="[ButtonText_Finish]">
+        <Publish Event="DoAction" Value="LaunchTrayApp" Condition="NOT Installed" />
         <Publish Event="EndDialog" Value="Return" />
       </Control>
       <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Disabled="yes" Text="[ButtonText_Cancel]" />
@@ -352,35 +353,42 @@
         <Publish Event="EndDialog" Value="ErrorRetry" />
       </Control>
     </Dialog>
+    <!-- Windows Installer shows this page when the tray application, the service or one of the
+         other tools is running. The installer stops the service itself, so the only sensible
+         answer is to carry on: the page is worded that way and Continue is the default. -->
     <Dialog Id="FilesInUse" Width="370" Height="270" Title="[ProductName] [Setup]" NoMinimize="yes" KeepModeless="yes">
-      <Control Id="Retry" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="[ButtonText_Retry]">
-        <Publish Event="EndDialog" Value="Retry" />
-      </Control>
-      <Control Id="Ignore" Type="PushButton" X="235" Y="243" Width="56" Height="17" Text="[ButtonText_Ignore]">
+      <Control Id="Ignore" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Continue">
         <Publish Event="EndDialog" Value="Ignore" />
       </Control>
-      <Control Id="Exit" Type="PushButton" X="166" Y="243" Width="56" Height="17" Text="[ButtonText_Exit]">
+      <!-- Windows Installer validation (ICE20) requires a Retry button; it is not shown. -->
+      <Control Id="Retry" Type="PushButton" X="166" Y="243" Width="56" Height="17" Hidden="yes" Text="[ButtonText_Retry]">
+        <Publish Event="EndDialog" Value="Retry" />
+      </Control>
+      <Control Id="Exit" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="[ButtonText_Cancel]">
         <Publish Event="EndDialog" Value="Exit" />
       </Control>
       <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="374" Height="44" TabSkip="no" Text="[BannerBitmap]" />
-      <Control Id="Text" Type="Text" X="20" Y="55" Width="330" Height="30">
-        <Text Value="The following applications are using files that need to be updated by this setup. Close these applications and then click Retry to continue the installation or Cancel to exit it." />
+      <Control Id="Text" Type="Text" X="20" Y="60" Width="330" Height="50">
+        <Text Value="[ProductName] is running on this computer. The [Wizard] will stop it automatically and start it again when the installation has finished. Any VPN connection that is currently active will be disconnected.&#13;&#10;&#13;&#10;Click Continue to carry on with the installation." />
       </Control>
+      <Control Id="ListLabel" Type="Text" X="20" Y="120" Width="330" Height="10">
+        <Text Value="Currently running:" />
+      </Control>
+      <Control Id="List" Type="ListBox" X="20" Y="132" Width="330" Height="60" Property="FileInUseProcess" Sunken="yes" TabSkip="yes" />
       <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="374" Height="0" />
       <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="374" Height="0" />
       <Control Id="Description" Type="Text" X="20" Y="23" Width="280" Height="20" Transparent="yes" NoPrefix="yes">
-        <Text Value="Some files that need to be updated are currently in use." />
+        <Text Value="The [Wizard] needs to stop [ProductName] before it can be updated." />
       </Control>
       <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes">
-        <Text Value="[DlgTitleFont]Files in Use" />
+        <Text Value="[DlgTitleFont][ProductName] is running" />
       </Control>
-      <Control Id="List" Type="ListBox" X="20" Y="87" Width="330" Height="130" Property="FileInUseProcess" Sunken="yes" TabSkip="yes" />
     </Dialog>
     <Dialog Id="LicenseAgreementDlg" Width="370" Height="270" Title="[ProductName] License Agreement" NoMinimize="yes">
       <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="[ButtonText_IAgree]">
         <Publish Event="NewDialog" Value="UserRegistrationDlg" Condition="ShowUserRegistrationDlg = 1" />
         <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="CostingComplete = 1" />
-        <Publish Event="NewDialog" Value="SetupTypeDlg" Condition="ShowUserRegistrationDlg &lt;&gt; 1" />
+        <Publish Event="NewDialog" Value="VerifyReadyDlg" Condition="ShowUserRegistrationDlg &lt;&gt; 1" />
       </Control>
       <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="[ButtonText_Back]">
         <Publish Event="NewDialog" Value="WelcomeDlg" />
@@ -639,7 +647,7 @@
         <Publish Event="NewDialog" Value="AdminInstallPointDlg" Condition="InstallMode = &quot;Server Image&quot;" />
         <Publish Event="NewDialog" Value="CustomizeDlg" Condition="InstallMode = &quot;Custom&quot; OR InstallMode = &quot;Change&quot;" />
         <Publish Event="NewDialog" Value="MaintenanceTypeDlg" Condition="InstallMode = &quot;Repair&quot;" />
-        <Publish Event="NewDialog" Value="SetupTypeDlg" Condition="InstallMode = &quot;Typical&quot; OR InstallMode = &quot;Complete&quot;" />
+        <Publish Event="NewDialog" Value="LicenseAgreementDlg" Condition="InstallMode = &quot;Typical&quot; OR InstallMode = &quot;Complete&quot;" />
       </Control>
       <Control Id="Text" Type="Text" X="25" Y="70" Width="320" Height="20">
         <Text Value="Click Install to begin the installation to [TARGETDIR]. If you want to review or change any of your installation settings, click Back. Click Cancel to exit the wizard." />
@@ -647,7 +655,7 @@
       <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="374" Height="0" />
       <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="374" Height="0" />
       <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes">
-        <Text Value="The [Wizard] is ready to begin the [InstallMode] installation" />
+        <Text Value="The [Wizard] is ready to begin the installation" />
       </Control>
       <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes">
         <Text Value="[DlgTitleFont]Ready to Install" />
@@ -729,8 +737,11 @@
       <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="[DialogBitmap]" />
       <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="[ButtonText_Back]" />
       <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="374" Height="0" />
-      <Control Id="Description" Type="Text" X="135" Y="70" Width="220" Height="30" Transparent="yes" NoPrefix="yes">
+      <Control Id="Description" Type="Text" X="135" Y="70" Width="220" Height="30" Transparent="yes" NoPrefix="yes" HideCondition="WIX_UPGRADE_DETECTED">
         <Text Value="The [Wizard] will install [ProductName] on your computer. Click Next to continue or Cancel to exit the [Wizard]." />
+      </Control>
+      <Control Id="UpgradeDescription" Type="Text" X="135" Y="70" Width="220" Height="70" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED">
+        <Text Value="[PREVIOUSVERSIONTEXT] of [ProductName] is already installed on this computer.&#13;&#10;&#13;&#10;The [Wizard] will remove it and install version [ProductVersion]. Click Next to continue or Cancel to exit the [Wizard]." />
       </Control>
       <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="60" Transparent="yes" NoPrefix="yes">
         <Text Value="{\VerdanaBold13}Welcome to the [ProductName] [Wizard]" />

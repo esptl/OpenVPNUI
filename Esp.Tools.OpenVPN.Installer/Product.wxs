@@ -1,8 +1,39 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="OpenVPN UI" Language="1033" Version="1.0.14.0" Manufacturer="ESP Technologies Ltd" UpgradeCode="DB96C5A7-589F-45D2-8E84-322474207358" ProductCode="8EDA72AA-85B8-474A-B274-B688510B9D9C"><Media Id="1" Cabinet="OpenVPNUIInstaller.cab" EmbedCab="yes" />
-    <Upgrade Id="DB96C5A7-589F-45D2-8E84-322474207359">
-      <UpgradeVersion OnlyDetect="no" Property="PREVIOUSFOUND" Maximum="1.0.12.0" IncludeMaximum="yes" RemoveFeatures="all" />
-    </Upgrade>
+  <Package Name="OpenVPN UI" Language="1033" Version="1.0.15.0" Manufacturer="ESP Technologies Ltd" UpgradeCode="DB96C5A7-589F-45D2-8E84-322474207358"><Media Id="1" Cabinet="OpenVPNUIInstaller.cab" EmbedCab="yes" />
+    <!-- No fixed ProductCode: every build gets a new one, so installing over an older
+         version is a major upgrade and the old version is removed automatically.
+         Bump Version (one of the first three fields) for every release. -->
+    <MajorUpgrade Schedule="afterInstallValidate" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <!-- Versions built before 1.0.13 were installed per user, which a major upgrade cannot
+         detect. If the service exists but no upgradable version was found, refuse to continue. -->
+    <!-- Version of the installed copy, shown on the welcome page when upgrading. Builds from
+         1.0.15 record it under HKLM\SOFTWARE\OpenVPN UI; 1.0.13 and 1.0.14 are found through
+         the fixed product code they were built with. -->
+    <Property Id="PREVIOUSVERSIONRECORDED">
+      <RegistrySearch Id="PreviousVersionRecorded" Root="HKLM" Key="SOFTWARE\OpenVPN UI" Name="Version" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="PREVIOUSVERSIONLEGACY">
+      <RegistrySearch Id="PreviousVersionLegacy" Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8EDA72AA-85B8-474A-B274-B688510B9D9C}" Name="DisplayVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="PREVIOUSVERSIONTEXT" Value="A previous version" />
+    <SetProperty Id="PREVIOUSVERSIONTEXT" Action="SetPreviousVersionLegacy" Value="Version [PREVIOUSVERSIONLEGACY]" After="AppSearch" Sequence="ui" Condition="PREVIOUSVERSIONLEGACY AND NOT PREVIOUSVERSIONRECORDED" />
+    <SetProperty Id="PREVIOUSVERSIONTEXT" Action="SetPreviousVersionRecorded" Value="Version [PREVIOUSVERSIONRECORDED]" After="AppSearch" Sequence="ui" Condition="PREVIOUSVERSIONRECORDED" />
+
+    <!-- Close the tray application before anything is removed or replaced, so the user is never
+         asked to close it by hand. The service cannot be stopped this early (not elevated yet);
+         Windows Installer shows the FilesInUse page for it, see Dialogs.wxi. -->
+    <CustomAction Id="CloseTrayApp" Directory="System64Folder" ExeCommand="taskkill.exe /F /IM Esp.Tools.OpenVPN.UI.exe" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseTrayApp" Before="InstallValidate" />
+    </InstallExecuteSequence>
+    <!-- Started from the Finish button after an install or upgrade (see ExitDialog). -->
+    <CustomAction Id="LaunchTrayApp" Directory="INSTALLLOCATION" ExeCommand="&quot;[INSTALLLOCATION]Esp.Tools.OpenVPN.UI.exe&quot;" Return="asyncNoWait" />
+
+    <Property Id="EXISTINGSERVICE" Secure="yes">
+      <RegistrySearch Id="ExistingServiceSearch" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\OpenVPNUIHostService" Name="ImagePath" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT EXISTINGSERVICE" Message="An older version of [ProductName] is installed which this installer cannot remove automatically. Please uninstall it from Windows Settings (Apps &gt; Installed apps), then run this installer again." />
 
     <?include Dialogs.wxi ?>
     <?include Properties.wxi ?>
