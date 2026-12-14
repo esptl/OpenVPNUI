@@ -25,9 +25,11 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Esp.Tools.OpenVPN.Certificates;
 using Esp.Tools.OpenVPN.ConnectionFile;
 using Esp.Tools.OpenVPN.EventLog;
+using Esp.Tools.OpenVPN.Hosting.Device;
 using Esp.Tools.OpenVPN.IPCProtocol;
 using Esp.Tools.OpenVPN.IPCProtocol.Configuration.Commands.Contracts;
 using Esp.Tools.OpenVPN.IPCProtocol.Contracts;
@@ -63,6 +65,20 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
         private ConnectionStatus _status;
         private string _username;
 
+        // 1 while this connection is counted by StaleAddressCleaner as "connecting".
+        private int _isConnecting;
+
+        private void MarkConnecting(bool pRemoveStaleAddresses)
+        {
+            if (Interlocked.Exchange(ref _isConnecting, 1) == 0)
+                StaleAddressCleaner.BeginConnecting(pRemoveStaleAddresses);
+        }
+
+        private void MarkNotConnecting()
+        {
+            if (Interlocked.Exchange(ref _isConnecting, 0) == 1)
+                StaleAddressCleaner.EndConnecting();
+        }
 
         public OpenVPNConfiguration(int pIndex, ConnectionDefinitionFile pFile)
         {
@@ -132,7 +148,12 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 _eventName = "vpn" + Guid.NewGuid();
                 _event = CreateEvent(IntPtr.Zero, true, false, _eventName);
                 _output.Clear();
-                var workingPath = Configuration.Configuration.Current.WorkingPath + "openvpn\\bin\\";
+
+                // Addresses left on unused adapters by an earlier openvpn.exe stop this one from
+                // assigning the same address again.
+                MarkConnecting(true);
+
+                var workingPath =Configuration.Configuration.Current.WorkingPath + "openvpn\\bin\\";
                 _process = new Process
                 {
                     StartInfo =
@@ -225,6 +246,7 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
 
         private void OnExited(object pSender, EventArgs pE)
         {
+            MarkNotConnecting();
             CloseHandle(_event);
             Interface = null;
             Status = ConnectionStatus.Disconnected;
@@ -242,7 +264,10 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
             if (pLine.Line != null && _process != null)
             {
                 if (pLine.Line.Contains("Initialization Sequence Completed"))
+                {
+                    MarkNotConnecting();
                     Status = ConnectionStatus.Connected;
+                }
 
                 if (pLine.Line.Contains("Exiting"))
                     Status = ConnectionStatus.Disconnected;
@@ -268,7 +293,12 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 }
 
                 if (pLine.Line.Contains("process restarting"))
+                {
+                    // openvpn.exe is about to configure its adapter again; don't clean up here, as
+                    // that could race with it, but stop other connections from cleaning up meanwhile.
+                    MarkConnecting(false);
                     Status = ConnectionStatus.Connecting;
+                }
 
 
                 if (pLine.Line.StartsWith("Enter Auth Username:"))

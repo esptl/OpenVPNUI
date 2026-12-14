@@ -79,6 +79,7 @@
   <ItemGroup>
     <Compile Include="Config\OpenVPNConfiguration.cs" />
     <Compile Include="Config\OpenVPNConfigurations.cs" />
+    <Compile Include="Device\StaleAddressCleaner.cs" />
     <Compile Include="Device\TapDeviceController.cs" />
     <Compile Include="PipeServers\BasePipeServer.cs" />
     <Compile Include="PipeServers\ConfigurationPipeServer.cs" />
