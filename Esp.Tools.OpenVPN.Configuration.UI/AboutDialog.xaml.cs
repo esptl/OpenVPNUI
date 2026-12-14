@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Drawing.Printing;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Navigation;
 using Esp.Tools.OpenVPN.SharedUI;
@@ -15,6 +16,7 @@ namespace Esp.Tools.OpenVPN.Configuration.UI
         {
             InitializeComponent();
             GlassMargin = new Margins(0, 0, 30, 0);
+            VersionText.Text = "Version " + Assembly.GetExecutingAssembly().GetName().Version;
         }
 
         private void Button_Click(object sender, RoutedEventArgs e)
