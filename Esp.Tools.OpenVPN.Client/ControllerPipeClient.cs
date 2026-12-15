@@ -33,8 +33,14 @@ namespace Esp.Tools.OpenVPN.Client
     {
         private readonly List<ConfigurationInfo> _connections = new List<ConfigurationInfo>();
 
-        public ControllerPipeClient() : base(Configuration.Configuration.Current.ControlPipe)
+        public ControllerPipeClient() : this(true) { }
+
+        public ControllerPipeClient(bool autoStart) : base(Configuration.Configuration.Current.ControlPipe, false)
         {
+            // Profile numbers belong to a single service session.
+            Connected += _connections.Clear;
+            Disconnected += _connections.Clear;
+            if (autoStart) Start();
         }
 
         public int ConnectionCount => _connections.Count;
@@ -76,25 +82,22 @@ namespace Esp.Tools.OpenVPN.Client
 
         public void ClearLog(int pConnection)
         {
-            if (_pipe.IsConnected)
-                UtilityMethods.WriteCommandResult(_pipe, new ClearLogCommand {Connection = pConnection});
+            SendCommand(new ClearLogCommand {Connection = pConnection});
         }
 
         public void GetFullInfo(int pConnection)
         {
-            UtilityMethods.WriteCommandResult(_pipe,
-                new ConnectionInfoCommand {Connection = pConnection, Data = {Long = true}});
+            SendCommand(new ConnectionInfoCommand {Connection = pConnection, Data = {Long = true}});
         }
 
         public async Task SendUsernamePassword(int pConnection, string pUsername, string pPassword)
         {
-            await UtilityMethods.WriteCommandResultAsync(_pipe,
+            await SendCommandAsync(
                 new SendAuthInfoCommand
                 {
                     Connection = pConnection,
                     Data = {UserName = pUsername, Password = pPassword}
-                },
-                _cancellationToken);
+                });
         }
 
         private async Task OnInitialized(BaseMessage<InitializedInfo> pInfo)

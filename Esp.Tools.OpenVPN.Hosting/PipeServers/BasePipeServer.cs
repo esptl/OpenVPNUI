@@ -4,10 +4,8 @@ using System.IO;
 using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
-using Esp.Tools.OpenVPN.EventLog;
 using Esp.Tools.OpenVPN.IPCProtocol;
 using Esp.Tools.OpenVPN.IPCProtocol.Controller.Messages;
-using Esp.Tools.OpenVPN.IPCProtocol.Messages;
 
 namespace Esp.Tools.OpenVPN.Hosting.PipeServers
 {
@@ -16,163 +14,96 @@ namespace Esp.Tools.OpenVPN.Hosting.PipeServers
         private const int BufferSize = 200000;
         private readonly byte[] _buffer = new byte[BufferSize];
         private readonly int _maxConnections;
-
         private readonly string _pipeName;
         private IEnumerable<IMessageReader> _messageReaders;
-
-        private NamedPipeServerStream _pipeServer;
-        private IAsyncResult _readAsync;
-       
-        private CancellationTokenSource _cancellationTokenSource = new CancellationTokenSource();
-        private readonly CancellationToken _cancellationToken;
+        private readonly CancellationTokenSource _cancellationTokenSource = new CancellationTokenSource();
+        private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
         private Task _task;
+        private volatile NamedPipeServerStream _pipeServer;
 
         protected BasePipeServer(string pPipeName, int pMaxConnections)
         {
-            _cancellationToken = _cancellationTokenSource.Token;
             _pipeName = pPipeName;
             _maxConnections = pMaxConnections;
-            Initialize();
+        }
+
+        // Do not publish a pipe until the concrete handler and its dependencies are ready.
+        protected void StartListening()
+        {
+            if (_task != null) throw new InvalidOperationException("Already listening");
+            _messageReaders = MessageReaders;
+            // Store the actual lifetime task before Shutdown can observe it.
+            _task = Task.Run(RunConnectLoop);
         }
 
         protected abstract IEnumerable<PipeAccessRule> PipeAccessRules { get; }
         protected abstract IEnumerable<IMessageReader> MessageReaders { get; }
+        protected abstract Task OnConnection();
 
-        private void Initialize()
+        private NamedPipeServerStream CreatePipe()
         {
-            _messageReaders = MessageReaders;
-
-            var pipeSecurity = new PipeSecurity();
-
-            foreach (var rule in PipeAccessRules)
-                pipeSecurity.AddAccessRule(rule);
-
-            _pipeServer =
-                new NamedPipeServerStream(
-                    _pipeName,
-                    PipeDirection.InOut,
-                    _maxConnections,
-                    PipeTransmissionMode.Message,
-                    PipeOptions.Asynchronous,
-                    BufferSize,
-                    BufferSize,
-                    pipeSecurity);
-
-            _ = Task.Run(async () => await (_task = RunConnectLoop()));
+            var security = new PipeSecurity();
+            foreach (var rule in PipeAccessRules) security.AddAccessRule(rule);
+            return new NamedPipeServerStream(_pipeName, PipeDirection.InOut, _maxConnections,
+                PipeTransmissionMode.Message, PipeOptions.Asynchronous, BufferSize, BufferSize, security);
         }
 
         private async Task RunConnectLoop()
         {
-            try
+            var token = _cancellationTokenSource.Token;
+            while (!token.IsCancellationRequested)
             {
-                while (!_cancellationToken.IsCancellationRequested)
+                // Never reuse a broken/disconnected Windows pipe instance for the next client.
+                using (var pipe = CreatePipe())
                 {
-                    await _pipeServer.WaitForConnectionAsync(_cancellationToken);
-
-                    var connected = true;
-
-                    await OnConnection();
-
+                    _pipeServer = pipe;
                     try
                     {
-                        await UtilityMethods.WriteCommandResultAsync(_pipeServer, new InitializedMessage(0),
-                            _cancellationToken);
-                    }
-                    catch (InvalidOperationException ex)
-                    {
-                        EventLogHelper.LogEvent($"InvalidOperationException Writing To Pipe: " + ex.Message + "\n\r" +
-                                                ex.StackTrace);
-                        connected = false;
-                    }
-
-                    while (connected)
-                    {
-                        try
+                        await pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
+                        await OnConnection().ConfigureAwait(false);
+                        await SendMessageAsync(new InitializedMessage(0)).ConfigureAwait(false);
+                        while (!token.IsCancellationRequested)
                         {
-                            var bytesRead = await _pipeServer.ReadAsync(_buffer, 0, _buffer.Length, _cancellationToken);
-                            if (bytesRead == 0)
-                                connected = false;
-                            else
-                            {
-                                var buf = new byte[bytesRead];
-                                Array.Copy(_buffer, 0, buf, 0, bytesRead);
-                                await UtilityMethods.ReadMessage(buf, _messageReaders);
-                            }
-                        }
-                        catch (IOException ex)
-                        {
-                            connected = false;
-                            EventLogHelper.LogEvent($"IOException Reading From Pipe: {ex.Message}\n\r {ex.StackTrace}");
-                        }
-                        catch (InvalidOperationException ex)
-                        {
-                            connected = false;
-                            EventLogHelper.LogEvent(
-                                $"InvalidOperationException Reading From Pipe: {ex.Message}\n\r {ex.StackTrace}");
+                            var count = await pipe.ReadAsync(_buffer, 0, _buffer.Length, token).ConfigureAwait(false);
+                            if (count == 0) break;
+                            var data = new byte[count];
+                            Array.Copy(_buffer, data, count);
+                            await UtilityMethods.ReadMessage(data, _messageReaders).ConfigureAwait(false);
                         }
                     }
-
-                    if (_pipeServer.IsConnected)
-                        try
-                        {
-                            _pipeServer.Disconnect();
-                        }
-                        catch (Exception ex)
-                        {
-                        }
-                
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                    catch (IOException) { /* Client closed, including before its first response. */ }
+                    catch (InvalidOperationException) { /* Pipe disposed/disconnected during shutdown. */ }
+                    finally { _pipeServer = null; }
                 }
             }
-            catch (OperationCanceledException)
-            {
-                
-            }
-            EventLogHelper.LogEvent($"OpenVPN Host Server shutting down pipe '{_pipeName}'");
         }
-
-      
-
-
 
         protected async Task SendMessageAsync(IMessage pMessage)
         {
+            var pipe = _pipeServer;
+            if (pipe == null) return;
+            var token = _cancellationTokenSource.Token;
+            var locked = false;
             try
             {
-                if (_pipeServer.CanWrite && _pipeServer.IsConnected)
-                    await UtilityMethods.WriteCommandResultAsync(_pipeServer, pMessage, _cancellationToken);
+                await _writeLock.WaitAsync(token).ConfigureAwait(false);
+                locked = true;
+                if (pipe.IsConnected && pipe.CanWrite)
+                    await UtilityMethods.WriteCommandResultAsync(pipe, pMessage, token).ConfigureAwait(false);
             }
-            catch (InvalidOperationException ex)
-            {
-                EventLogHelper.LogEvent($"InvalidOperationException Writing To Pipe: {ex.Message}\n\r {ex.StackTrace}");
-            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (IOException) { /* A peer disconnect is a normal end of this session. */ }
+            catch (InvalidOperationException) { /* The captured pipe was closed or replaced. */ }
+            finally { if (locked) _writeLock.Release(); }
         }
-
-      
-        protected abstract Task OnConnection();
 
         public async Task Shutdown()
         {
-            if (_pipeServer.IsConnected)
-            {
-                try
-                {
-                    await SendMessageAsync(new ShutDownMessage());
-                    await _pipeServer.FlushAsync();
-                    _pipeServer.Disconnect();
-                }
-                catch (Exception ex)
-                {
-                    EventLogHelper.LogEvent(
-                        $"{ex.GetType().Name} Sending shutdown message to pipe: {ex.Message}\n\r {ex.StackTrace}");
-                }
-            }
-
-            Task.WaitAll(_task, Task.Run(() =>
-            {
-                _cancellationTokenSource.Cancel();
-            }));
+            _cancellationTokenSource.Cancel();
+            // Unblock both a pending accept and any read/write before awaiting the lifetime task.
+            _pipeServer?.Dispose();
+            await _task.ConfigureAwait(false);
         }
     }
-        
-       
 }

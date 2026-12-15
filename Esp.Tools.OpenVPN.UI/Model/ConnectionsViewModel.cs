@@ -37,13 +37,14 @@ namespace Esp.Tools.OpenVPN.UI.Model
 
         public ConnectionsViewModel()
         {
-            _controllerPipeClient = new ControllerPipeClient();
+            _controllerPipeClient = new ControllerPipeClient(false);
             _controllerPipeClient.Connected += OnPipeConnected;
             _controllerPipeClient.Disconnected += OnPipeDisconnected;
             _controllerPipeClient.ConnectionInfo += OnConnectInfo;
             _controllerPipeClient.RequestPassword += OnRequestPassword;
             _controllerPipeClient.Message += OnMessage;
             _controllerPipeClient.Initialized += OnInitialized;
+            _controllerPipeClient.Start();
         }
 
 
@@ -86,8 +87,12 @@ namespace Esp.Tools.OpenVPN.UI.Model
 
         private void OnInitialized(BaseMessage<InitializedInfo> pObj)
         {
-            _initialized = true;
-            OnPropertyChanged("Connections");
+            // Queue the end marker after all Info messages on the same dispatcher.
+            Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+            {
+                _initialized = true;
+                OnPropertyChanged(nameof(Connections));
+            }));
         }
 
         private void OnRequestPassword(BaseMessage<RequestPasswordInfo> pInfo)
@@ -99,8 +104,19 @@ namespace Esp.Tools.OpenVPN.UI.Model
                     var item =
                         Connections.FirstOrDefault(pX => pX.Index == pInfo.Connection);
                     if (item != null)
+                    {
                         item.OnRequestPassword(pInfo.Data);
+                        AuthenticationRequired?.Invoke(item);
+                    }
                 }));
+        }
+
+        private void ResetProfiles()
+        {
+            _initialized = false;
+            foreach (var old in Connections) old.Retire();
+            Connections = new List<ConnectionViewModel>();
+            OnPropertyChanged(nameof(Connections));
         }
 
         private void OnPipeConnected()
@@ -109,6 +125,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
                 DispatcherPriority.Normal,
                 new Action(() =>
                 {
+                    ResetProfiles();
                     IsPipeConnected = true;
                 }));
         }
@@ -121,6 +138,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
                 new Action(() =>
                 {
                     IsPipeConnected = false;
+                    ResetProfiles();
                 }));
         }
 
@@ -140,6 +158,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
         }
 
         public event Action<ConnectionViewModel> Connected;
+        public event Action<ConnectionViewModel> AuthenticationRequired;
         public event Action<ConnectionViewModel> Connecting;
         public event Action<ConnectionViewModel> Disconnected;
         public event Action<ConnectionViewModel> NewConnection;
@@ -152,10 +171,15 @@ namespace Esp.Tools.OpenVPN.UI.Model
                 {
                     var item =
                         Connections.FirstOrDefault(pX => pX.Index == pInfo.Connection);
+                    if (item != null && item.Name != pInfo.Data.Name)
+                    {
+                        item.Retire();
+                        Connections = Connections.Where(x => x != item).ToList();
+                        item = null;
+                    }
                     if (item != null)
                     {
-                        item.OnConnectInfo(pInfo)
-                            ;
+                        item.OnConnectInfo(pInfo);
                     }
                     else
                     {
@@ -181,8 +205,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
                             if (Connecting != null)
                                 Connecting(item);
                         };
-                        Connections.Add(item);
-                        Connections = new List<ConnectionViewModel>(Connections);
+                        Connections = Connections.Concat(new[] { item }).OrderBy(x => x.Index).ToList();
                         if (_initialized)
                             OnPropertyChanged("Connections");
 

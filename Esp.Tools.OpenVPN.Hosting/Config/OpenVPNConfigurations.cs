@@ -38,16 +38,19 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
         {
             foreach (var co in _configs)
             {
-                var con = co;
-                con.OutputRecieved += pLine => OnOutputRecieved(con, pLine);
-                con.StatusChanged += pStatus => OnStatusChanged(con, pStatus);
-                con.InterfaceChanged += pInterface => OnInterfaceChanged(con, pInterface);
-                con.AuthInfoRequired += () => OnAuthInfoRequired(con);
+                AttachHandlers(co);
             }
             while (TapDeviceManager.GetTapDevices().ToArray().Length < _configs.Count)
                 TapDeviceManager.SetupTapDevice();
-            foreach (var config in _configs)
-                config.Deleted += OnDeleted;
+        }
+
+        private void AttachHandlers(OpenVPNConfiguration con)
+        {
+            con.OutputRecieved += pLine => OnOutputRecieved(con, pLine);
+            con.StatusChanged += pStatus => OnStatusChanged(con, pStatus);
+            con.InterfaceChanged += pInterface => OnInterfaceChanged(con, pInterface);
+            con.AuthInfoRequired += () => OnAuthInfoRequired(con);
+            con.Deleted += OnDeleted;
         }
 
         public OpenVPNConfiguration this[int pI] => _configs[pI];
@@ -122,7 +125,7 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 CertificateManager.Current.InstallCertificate(pConfigFile.AuthorityCert);
             pConfigFile.SaveFile(fileName);
             var configuration = new OpenVPNConfiguration(_configs.Count, pConfigFile);
-            configuration.Deleted += OnDeleted;
+            AttachHandlers(configuration);
             _configs.Add(configuration);
 
             if (TapDeviceManager.GetTapDevices().ToArray().Length < _configs.Count)

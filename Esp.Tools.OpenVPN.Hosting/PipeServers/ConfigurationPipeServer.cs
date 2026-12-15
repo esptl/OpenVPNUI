@@ -26,6 +26,7 @@ namespace Esp.Tools.OpenVPN.Hosting.PipeServers
             : base(Configuration.Configuration.Current.ConfigPipe, 1)
         {
             _configurations = pConfigurations;
+            StartListening();
         }
 
         protected override IEnumerable<PipeAccessRule> PipeAccessRules => new[]

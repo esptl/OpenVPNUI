@@ -39,12 +39,18 @@ namespace Esp.Tools.OpenVPN.Client
         private IMessageReader[] _messageTypes;
         protected NamedPipeClientStream _pipe;
         private readonly CancellationToken _cancellationToken = new CancellationToken(false);
-        private readonly Task _task;
+        private Task _task;
         private bool _connected = true;
 
-        protected BasePipeClient(string pPipeName)
+        protected BasePipeClient(string pPipeName, bool autoStart = true)
         {
             _pipeName = pPipeName;
+            if (autoStart) Start();
+        }
+
+        public void Start()
+        {
+            if (_task != null) throw new InvalidOperationException("Already started");
             _task = Reconnect();
         }
 
@@ -52,16 +58,27 @@ namespace Esp.Tools.OpenVPN.Client
 
         protected void SendCommand(IMessage pMessage)
         {
-            if (_pipe.CanWrite)
-                UtilityMethods.WriteCommandResult(_pipe,
-                    pMessage);
+            try
+            {
+                var pipe = _pipe;
+                if (pipe != null && pipe.IsConnected && pipe.CanWrite)
+                    UtilityMethods.WriteCommandResult(pipe, pMessage);
+            }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
         }
 
 
         protected async Task SendCommandAsync(IMessage pMessage)
         {
-            if (_pipe.CanWrite && _pipe.IsConnected)
-                await UtilityMethods.WriteCommandResultAsync(_pipe, pMessage, _cancellationToken);
+            try
+            {
+                var pipe = _pipe;
+                if (pipe != null && pipe.IsConnected && pipe.CanWrite)
+                    await UtilityMethods.WriteCommandResultAsync(pipe, pMessage, _cancellationToken);
+            }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
         }
 
 
@@ -80,38 +97,38 @@ namespace Esp.Tools.OpenVPN.Client
                 _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut,
                     PipeOptions.Asynchronous);
 
-                Connecting?.Invoke();
-                await _pipe.ConnectAsync(_cancellationToken);
-
-
-                Connected?.Invoke();
-                _connected = true;
-                while (_connected)
+                try
                 {
-                    var read = await _pipe.ReadAsync(_buffer, 0, _buffer.Length, _cancellationToken);
-                    if (read > 0)
+                    Connecting?.Invoke();
+                    await _pipe.ConnectAsync(_cancellationToken);
+                    _connected = true;
+                    Connected?.Invoke();
+                    while (_connected)
                     {
+                        var read = await _pipe.ReadAsync(_buffer, 0, _buffer.Length, _cancellationToken);
+                        if (read == 0) break;
                         var data = new byte[read];
-                        Array.Copy(_buffer, 0, data, 0, read);
+                        Array.Copy(_buffer, data, read);
                         await UtilityMethods.ReadMessage(data, _messageTypes);
                     }
-                    else
-                        _connected = false;
                 }
-                Disconnected?.Invoke();
+                catch (IOException) { /* Service stopped or replaced its pipe. Reconnect below. */ }
+                catch (InvalidOperationException) { /* Closed/disposed pipe. */ }
+                finally
+                {
+                    _connected = false;
+                    _pipe.Dispose();
+                    Disconnected?.Invoke();
+                }
                 await Task.Delay(500, _cancellationToken);
             }
         }
     
 
-        private async Task OnShutDown(BaseMessage<ShutDownInfo> pObj)
+        private Task OnShutDown(BaseMessage<ShutDownInfo> pObj)
         {
-            if (_connected)
-            {
-                await _pipe.FlushAsync(_cancellationToken);
-                _connected = false;
-
-            }
+            _connected = false;
+            return Task.CompletedTask;
         }
 
         public event Action Connecting;

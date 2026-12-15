@@ -21,6 +21,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -60,10 +61,11 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
         private string _eventName;
         private string _genericError;
         private string _interface;
-        private string _password;
+        private readonly AuthPromptResponder _auth;
         private Process _process;
         private ConnectionStatus _status;
-        private string _username;
+        private bool _hasEstablishedTunnel;
+        private bool _reauthInProgress;
 
         // 1 while this connection is counted by StaleAddressCleaner as "connecting".
         private int _isConnecting;
@@ -83,6 +85,7 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
         public OpenVPNConfiguration(int pIndex, ConnectionDefinitionFile pFile)
         {
             _file = pFile;
+            _auth = new AuthPromptResponder(WriteAuthLine, RequestAuthInfo);
 
             Index = pIndex;
             LoadConfigFile();
@@ -143,7 +146,20 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 _error = ConnectionError.None;
                 _genericError = null;
 
-                ///Status = ConnectionStatus.Connecting;
+                // Validate the selected identity before starting the native client.
+                string configText;
+                try
+                {
+                    configText = _file.ComposedConfiguration;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _error = ConnectionError.Certificate;
+                    _genericError = ex.Message;
+                    _auth.Clear();
+                    Status = ConnectionStatus.Disconnected;
+                    return;
+                }
 
                 _eventName = "vpn" + Guid.NewGuid();
                 _event = CreateEvent(IntPtr.Zero, true, false, _eventName);
@@ -176,12 +192,11 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 _process.EnableRaisingEvents = true;
                 _process.Start();
 
-                var configText = _file.ComposedConfiguration;
                 _process.StandardInput.WriteLine(configText);
                 _process.StandardInput.Write((char) 26);
                 _process.StandardInput.Flush();
 
-                _process.StandardError.BaseStream.BeginRead(_errorBuffer, 0, _errorBuffer.Length, OnErrorData, null);
+                _process.StandardError.BaseStream.BeginRead(_errorBuffer, 0, _errorBuffer.Length, OnErrorData, _process);
                 _process.BeginOutputReadLine();
             }
         }
@@ -200,14 +215,16 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
 
         public void Disconnect(bool pKill)
         {
-            if (Status == ConnectionStatus.Authenticating)
+            var waitingForAuth = _auth.HasPendingRequest;
+            _auth.Clear();
+            if (waitingForAuth || Status == ConnectionStatus.Authenticating)
             {
-                if (_process != null)
-                {
-                    _process.StandardInput.WriteLine();
-                    _process.StandardInput.WriteLine();
-                }
                 Status = ConnectionStatus.Disconnecting;
+                // OpenVPN is blocked reading stdin, so cancel this process without submitting empty credentials.
+                var process = _process;
+                if (process != null && !process.HasExited) process.Kill();
+                else Status = ConnectionStatus.Disconnected;
+                return;
             }
             if (Status == ConnectionStatus.Connected || Status == ConnectionStatus.Connecting ||
                 Status == ConnectionStatus.Disconnecting && pKill)
@@ -215,7 +232,6 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 {
                     if (_process != null)
                         _process.Kill();
-                    OnExited(this, new EventArgs());
                 }
                 else
                 {
@@ -227,10 +243,12 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
 
         private void OnErrorData(IAsyncResult pAr)
         {
-            if (_process != null)
+            var process = pAr.AsyncState as Process;
+            if (process == null) return;
+            try
             {
-                var read = _process.StandardError.BaseStream.EndRead(pAr);
-                if (read != 0)
+                var read = process.StandardError.BaseStream.EndRead(pAr);
+                if (read != 0 && process == _process)
                 {
                     var data = new byte[read];
                     Array.Copy(_errorBuffer, 0, data, 0, read);
@@ -238,20 +256,25 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
 
                     if (str != null)
                         OnOutputRecieved(new OutputLine(OutputType.Error, str));
-                    _process.StandardError.BaseStream.BeginRead(_errorBuffer, 0, _errorBuffer.Length, OnErrorData,
-                        null);
+                    process.StandardError.BaseStream.BeginRead(_errorBuffer, 0, _errorBuffer.Length, OnErrorData,
+                        process);
                 }
             }
+            catch (IOException) { /* Process stopped while stdin authentication was pending. */ }
+            catch (InvalidOperationException) { /* Process/stream disposed by OnExited. */ }
         }
 
         private void OnExited(object pSender, EventArgs pE)
         {
             MarkNotConnecting();
+            var process = Interlocked.Exchange(ref _process, null);
+            if (process == null) return;
+            _auth.Clear();
+            _hasEstablishedTunnel = _reauthInProgress = false;
             CloseHandle(_event);
             Interface = null;
             Status = ConnectionStatus.Disconnected;
-            _process.Dispose();
-            _process = null;
+            process.Dispose();
         }
 
         public event Action<OutputLine> OutputRecieved;
@@ -266,6 +289,16 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                 if (pLine.Line.Contains("Initialization Sequence Completed"))
                 {
                     MarkNotConnecting();
+                    _hasEstablishedTunnel = true;
+                    Status = ConnectionStatus.Connected;
+                }
+
+                // Soft rekey keeps the existing tunnel and does not repeat Initialization Sequence Completed.
+                // This marks the renewed TLS control channel; remote auth acceptance still comes from the peer.
+                if (_hasEstablishedTunnel && _reauthInProgress && !_auth.HasPendingRequest &&
+                    pLine.Line.Contains("Control Channel:") && Status == ConnectionStatus.Connecting)
+                {
+                    _reauthInProgress = false;
                     Status = ConnectionStatus.Connected;
                 }
 
@@ -297,22 +330,22 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
                     // openvpn.exe is about to configure its adapter again; don't clean up here, as
                     // that could race with it, but stop other connections from cleaning up meanwhile.
                     MarkConnecting(false);
+                    _hasEstablishedTunnel = _reauthInProgress = false;
                     Status = ConnectionStatus.Connecting;
                 }
 
 
-                if (pLine.Line.StartsWith("Enter Auth Username:"))
-                    SendAuthUsername();
-
-
-                if (pLine.Line.StartsWith("Enter Auth Password:"))
-                    SendAuthPassword();
+                // stderr reads are arbitrary chunks, not complete prompt lines.
+                if (pLine.Type == OutputType.Error) _auth.ReadOutput(pLine.Line);
 
                 if (_adaptersInUseRegex.IsMatch(pLine.Line))
                     _error = ConnectionError.NoAvailableInterface;
 
                 if (pLine.Line.Contains("AUTH_FAILED"))
+                {
                     _error = ConnectionError.Password;
+                    _hasEstablishedTunnel = _reauthInProgress = false;
+                }
 
                 _output.Add(pLine);
                 if (OutputRecieved != null)
@@ -320,16 +353,18 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
             }
         }
 
-        private void SendAuthPassword()
+        private void WriteAuthLine(string value)
         {
-            _process?.StandardInput.WriteLine(_password);
-            _password = null;
+            try { _process?.StandardInput.WriteLine(value); }
+            catch (IOException) { _auth.Clear(); }
+            catch (InvalidOperationException) { _auth.Clear(); }
         }
 
-        private void SendAuthUsername()
+        private void RequestAuthInfo()
         {
-            _process?.StandardInput.WriteLine(_username);
-            _username = null;
+            _reauthInProgress = _hasEstablishedTunnel;
+            Status = ConnectionStatus.Authenticating;
+            AuthInfoRequired?.Invoke();
         }
 
         private void OnOutputDataRecieved(object pSender, DataReceivedEventArgs pE)
@@ -339,9 +374,11 @@ namespace Esp.Tools.OpenVPN.Hosting.Config
 
         public void SendAuthInfo(BaseMessage<AuthInfo> pInfo)
         {
+            // A running process only accepts a response to an outstanding prompt.
+            if (string.IsNullOrEmpty(pInfo.Data.UserName) || string.IsNullOrEmpty(pInfo.Data.Password)) return;
+            if (_process != null && !_auth.HasPendingRequest) return;
             Status = ConnectionStatus.Connecting;
-            _password = pInfo.Data.Password;
-            _username = pInfo.Data.UserName;
+            _auth.SetCredentials(pInfo.Data.UserName, pInfo.Data.Password);
         }
 
         public void ClearOutput()

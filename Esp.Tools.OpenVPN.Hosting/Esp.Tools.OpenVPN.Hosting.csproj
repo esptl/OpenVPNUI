@@ -78,6 +78,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Config\OpenVPNConfiguration.cs" />
+    <Compile Include="Config\AuthPromptResponder.cs" />
     <Compile Include="Config\OpenVPNConfigurations.cs" />
     <Compile Include="Device\StaleAddressCleaner.cs" />
     <Compile Include="Device\TapDeviceController.cs" />

@@ -49,6 +49,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
         private bool _isAuthenticatingCanceled;
         private bool _isConnectingCanceled;
         private bool _isConnectingWithAuth;
+        private bool _isRemoteAuthRequest;
 
         private long _lastIn, _lastOut;
         private string _password;
@@ -74,6 +75,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
                                                                      !string.IsNullOrEmpty(Password));
             ClearLogCommand = new BasicCommand(OnClearLog);
             CopyLogCommand = new BasicCommand(OnCopyLog);
+            _isRemoteAuthRequest = pInfo.Data.ConnectionStatus == ConnectionStatus.Authenticating;
             Status = pInfo.Data.ConnectionStatus;
 
             if (Status != ConnectionStatus.Disconnected)
@@ -83,8 +85,20 @@ namespace Esp.Tools.OpenVPN.UI.Model
                pObj => _ = ConnectButton(), pObj => true);
         }
 
+        private bool _retired;
+
+        internal void Retire()
+        {
+            _retired = true;
+            _timer.Stop();
+            _timer.Elapsed -= OnTimer;
+            _timer.Dispose();
+            Username = Password = null;
+        }
+
         private async Task ConnectButton()
         {
+            if (_retired) return;
             
             if (Status != ConnectionStatus.Disconnected)
             {
@@ -92,7 +106,13 @@ namespace Esp.Tools.OpenVPN.UI.Model
                 {
                     case ConnectionStatus.Authenticating:
                         IsAuthenticatingCanceled = true;
-                        Status = ConnectionStatus.Disconnected;
+                        Username = Password = null;
+                        if (_isRemoteAuthRequest)
+                        {
+                            Status = ConnectionStatus.Disconnecting;
+                            await _pipeClient.Disconnect(Index);
+                        }
+                        else Status = ConnectionStatus.Disconnected;
                         return;
                     case ConnectionStatus.Connecting:
                         IsConnectingCanceled = true;
@@ -172,6 +192,8 @@ namespace Esp.Tools.OpenVPN.UI.Model
                             OnConnecting();
                             break;
                         case ConnectionStatus.Disconnected:
+                            _isRemoteAuthRequest = false;
+                            Username = Password = null;
                             IsAuthenticatingCanceled = false;
                             IsConnectingCanceled = false;
                             IsConnectingWithAuth = false;
@@ -379,10 +401,12 @@ namespace Esp.Tools.OpenVPN.UI.Model
 
         private async Task OnLogin()
         {
+            if (_retired || string.IsNullOrEmpty(Username) || string.IsNullOrEmpty(Password)) return;
+            var respondingToPrompt = _isRemoteAuthRequest;
             await _pipeClient.SendUsernamePassword(Index, Username, Password);
-            await _pipeClient.Connect(Index);
             Username = null;
             Password = null;
+            if (!_retired && !respondingToPrompt) await _pipeClient.Connect(Index);
         }
 
         private void OnClearLog()
@@ -504,6 +528,7 @@ namespace Esp.Tools.OpenVPN.UI.Model
         public void OnConnectInfo(BaseMessage<ConfigurationInfo> pInfo)
         {
             Error = pInfo.Data.Error;
+            if (pInfo.Data.ConnectionStatus == ConnectionStatus.Authenticating) _isRemoteAuthRequest = true;
             Status = pInfo.Data.ConnectionStatus;
             InterfaceID = pInfo.Data.Interface;
         }
@@ -519,6 +544,10 @@ namespace Esp.Tools.OpenVPN.UI.Model
 
         public void OnRequestPassword(RequestPasswordInfo pData)
         {
+            _isRemoteAuthRequest = true;
+            IsAuthenticatingCanceled = false;
+            IsConnectingWithAuth = false;
+            Status = ConnectionStatus.Authenticating;
         }
     }
 }

@@ -91,6 +91,15 @@ namespace Esp.Tools.OpenVPN.UI
 
             _context.NewConnection += pCon => UpdateNotifyIcon();
             _context.Connecting += pCon => UpdateNotifyIcon();
+            _context.AuthenticationRequired += pCon =>
+            {
+                _timer.Enabled = false;
+                FormFadeOut.Stop();
+                Show();
+                Activate();
+                FormFade.Begin();
+                UpdateNotifyIcon();
+            };
             DataContext = _context;
             _context.Connected +=
                 pCon =>
